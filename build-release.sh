@@ -26,8 +26,7 @@ chmod +x "$DIST_TOOL"
 
 # Run tests first
 echo "Running tests..."
-npm test
-if [ $? -ne 0 ]; then
+if ! npm test; then
     echo ""
     echo "ERROR: Tests failed! Fix tests before building release."
     exit 1
@@ -43,8 +42,7 @@ echo ""
 
 # Build the plugin
 echo "Building plugin package..."
-"$DIST_TOOL" -b -i . -o ..
-if [ $? -ne 0 ]; then
+if ! "$DIST_TOOL" -b -i . -o ..; then
     echo ""
     echo "ERROR: Build failed!"
     exit 1
