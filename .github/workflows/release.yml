@@ -1,12 +1,22 @@
 name: Build and Release Plugin
 
+# Every merge to main, not a hand-pushed tag. semantic-release reads the
+# conventional-commit history and decides whether there is a release to cut and
+# what the version is -- so a fix reaches users because it merged, not because
+# somebody remembered to tag.
+#
+# The previous trigger was `push: tags: v*.*.*`. It worked, but nothing ever
+# fired it: the last release was v1.0.1 in November 2025, with commits sitting
+# unreleased on main and package.json still reading 1.0.0.
 on:
   push:
-    tags:
-      - 'v*.*.*'  # Triggers on version tags like v1.0.0, v1.2.3, etc.
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
+  issues: write
+  pull-requests: write
 
 jobs:
   # The full CI suite, by reference. A release must not ship something the
@@ -23,7 +33,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          # The directory name is part of what the Stream Deck CLI validates,
+          # so the checkout is placed under the plugin UUID.
           path: com.pmilano1.simplestockticker.sdPlugin
+          # semantic-release determines the next version by reading tags and
+          # the commits since the last one. A shallow clone has neither, and it
+          # would decide every push is the FIRST release -- 1.0.0, forever.
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -40,47 +56,23 @@ jobs:
       - name: Install Stream Deck CLI
         run: npm install -g @elgato/cli
 
-      - name: Extract version from tag
-        id: get_version
-        run: |
-          VERSION=${GITHUB_REF#refs/tags/v}
-          # Quoted: an unquoted $GITHUB_OUTPUT is word-split by the shell, so a
-          # runner whose temp path ever contains a space writes the output
-          # nowhere and the next step reads an empty version.
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Version: $VERSION"
-
-      - name: Update manifest version
+      # semantic-release owns the version, the tag, the release notes and the
+      # asset upload. Its prepareCmd stamps manifest.json and packs the plugin
+      # -- see .releaserc.json.
+      - name: Install semantic-release
         working-directory: com.pmilano1.simplestockticker.sdPlugin
         run: |
-          VERSION=${{ steps.get_version.outputs.version }}
-          # Update the version in manifest.json
-          sed -i "s/\"Version\": \".*\"/\"Version\": \"$VERSION\"/" manifest.json
-          grep Version manifest.json
+          npm install --no-save \
+            semantic-release \
+            @semantic-release/commit-analyzer \
+            @semantic-release/release-notes-generator \
+            @semantic-release/npm \
+            @semantic-release/exec \
+            @semantic-release/github
 
-      - name: Build plugin package
-        run: |
-          streamdeck pack com.pmilano1.simplestockticker.sdPlugin -o .
-          ls -lh com.pmilano1.simplestockticker.streamDeckPlugin
       
-      - name: Create Release with GitHub CLI
+      - name: Release
         working-directory: com.pmilano1.simplestockticker.sdPlugin
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create v${{ steps.get_version.outputs.version }} \
-            ../com.pmilano1.simplestockticker.streamDeckPlugin \
-            --title "Simple Stock Ticker v${{ steps.get_version.outputs.version }}" \
-            --notes "## Simple Stock Ticker v${{ steps.get_version.outputs.version }}
-
-          ### Installation
-          1. Download the \`.streamDeckPlugin\` file below
-          2. Double-click to install in Stream Deck
-
-          ### What's New
-          See the commit history for changes in this release.
-
-          ---
-
-          **Full Changelog**: https://github.com/pmilano1/streamdeck-simple-stock-ticker/commits/v${{ steps.get_version.outputs.version }}"
-
+        run: npx semantic-release
