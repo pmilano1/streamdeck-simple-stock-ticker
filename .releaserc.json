@@ -33,7 +33,7 @@
     [
       "@semantic-release/exec",
       {
-        "prepareCmd": "./scripts/set-version.sh ${nextRelease.version} && cd .. && streamdeck pack com.pmilano1.simplestockticker.sdPlugin -o ."
+        "prepareCmd": "bash ./scripts/set-version.sh ${nextRelease.version} && cd .. && streamdeck pack com.pmilano1.simplestockticker.sdPlugin -o ."
       }
     ],
     [
