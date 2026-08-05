@@ -5,6 +5,11 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # Callable, so the release workflow runs THESE checks rather than keeping its
+  # own copy. The copy had already drifted: release pinned Node 20 while CI
+  # tested 22 and 24, and it never linted launch.sh -- a file that ships INSIDE
+  # the plugin package -- nor validated the manifest it was packing.
+  workflow_call:
 
 # SCOPED BY REF, the same shape warband-companion uses. GitHub allows exactly
 # one PENDING run per concurrency group, and a new run CANCELS the pending one
