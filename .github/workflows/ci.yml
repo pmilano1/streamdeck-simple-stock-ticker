@@ -2,38 +2,155 @@ name: CI
 
 on:
   pull_request:
-    branches:
-      - main
+    branches: [main]
   push:
-    branches:
-      - main
+    branches: [main]
+  # Callable, so the release workflow runs THESE checks rather than keeping its
+  # own copy. The copy had already drifted: release pinned Node 20 while CI
+  # tested 22 and 24, and it never linted launch.sh -- a file that ships INSIDE
+  # the plugin package -- nor validated the manifest it was packing.
+  workflow_call:
+
+# SCOPED BY REF, the same shape warband-companion uses. GitHub allows exactly
+# one PENDING run per concurrency group, and a new run CANCELS the pending one
+# rather than queueing behind it — so a single global group would let two open
+# PRs silently cancel each other's checks.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Least privilege. Nothing here writes to the repository.
+permissions:
+  contents: read
 
 jobs:
+  # Lint and test are separate jobs because they fail for unrelated reasons and
+  # are fixed by different edits — a shell bug and a broken test should never
+  # report under one red X. Each is a MATRIX so the Actions graph stays one
+  # node per concern instead of one row per check.
+  lint:
+    runs-on: ubuntu-latest
+    name: Lint — ${{ matrix.name }}
+    timeout-minutes: 10
+    strategy:
+      # Never fail-fast on a check matrix: one variant failing must not cancel
+      # the others, or the first failure hides the rest.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Shell
+            # launch.sh is the plugin ENTRY POINT — Stream Deck runs it, not a
+            # human — so a shell bug surfaces as "the plugin does nothing",
+            # with no error anyone sees. Nothing linted it before, which is
+            # exactly the file PR #2 changes.
+            setup: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+            check: shellcheck launch.sh build-release.sh
+          - name: Workflows
+            # A workflow with a YAML error does not fail its own job, it fails
+            # the whole RUN before any step executes, with no log to read.
+            setup: |
+              set -euo pipefail
+              version=1.7.12
+              curl -sSfL -o /tmp/actionlint.tar.gz \
+                "https://github.com/rhysd/actionlint/releases/download/v${version}/actionlint_${version}_linux_amd64.tar.gz"
+              tar xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+              sudo mv /tmp/actionlint /usr/local/bin/actionlint
+            check: actionlint
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tooling
+        run: ${{ matrix.setup }}
+      - name: ${{ matrix.name }}
+        run: ${{ matrix.check }}
+
   test:
     runs-on: ubuntu-latest
-    
+    name: Test — Node ${{ matrix.node }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22 is Active LTS, 24 is the current line. This was pinned to Node 20
+        # alone, which left security support in April 2026 — testing only on an
+        # end-of-life runtime says nothing about the runtime users actually
+        # have, and a deprecation is a countdown to a hard failure.
+        node: ['22', '24']
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          path: com.pmilano1.simplestockticker.sdPlugin
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
+          node-version: ${{ matrix.node }}
+          cache: npm
       - name: Install dependencies
-        working-directory: com.pmilano1.simplestockticker.sdPlugin
         run: npm ci
-
       - name: Run tests
-        working-directory: com.pmilano1.simplestockticker.sdPlugin
         run: npm test
 
+  validate:
+    runs-on: ubuntu-latest
+    name: Validate plugin manifest
+    timeout-minutes: 10
+    steps:
+      # The Stream Deck CLI validates the plugin DIRECTORY and the directory
+      # name is part of what it checks, hence the checkout path.
+      - uses: actions/checkout@v7
+        with:
+          path: com.pmilano1.simplestockticker.sdPlugin
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
       - name: Install Stream Deck CLI
         run: npm install -g @elgato/cli
-
-      - name: Validate plugin manifest
+      - name: Validate
         run: streamdeck validate com.pmilano1.simplestockticker.sdPlugin
 
+  # ══════════════════════════════════════════════════════════════════════
+  # BRANCH PROTECTION GATE
+  # ══════════════════════════════════════════════════════════════════════
+  #
+  # ONE required check. Jobs can be added, renamed or re-shaped without
+  # touching repository settings — which is what stops a rename from silently
+  # leaving a branch unprotected.
+  ci-gate:
+    needs: [lint, test, validate]
+    if: always()
+    runs-on: ubuntu-latest
+    name: CI Gate (Branch Protection)
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate results
+        env:
+          R_LINT: ${{ needs.lint.result }}
+          R_TEST: ${{ needs.test.result }}
+          R_VALIDATE: ${{ needs.validate.result }}
+        run: |
+          set -u
+          fail=0
+          # NOTE: do NOT pipe grade() through tee — the pipe creates a subshell
+          # and `fail=1` would never reach the parent, silently passing the
+          # gate. Write to stdout AND the summary file from the parent shell.
+          {
+            echo '### CI Gate'
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo '### CI Gate'
+          echo
+          grade() {
+            local label="$1" result="$2" line
+            # `cancelled` counts as a failure, not merely `failure`: a
+            # cancelled dependency has proven nothing, and treating it as a
+            # pass is how a gate goes green having checked nothing.
+            case "$result" in
+              failure|cancelled) line=$(printf '  [FAIL] %s (%s)' "$label" "$result"); fail=1 ;;
+              *)                 line=$(printf '  [OK]   %s (%s)' "$label" "${result:-skipped}") ;;
+            esac
+            echo "$line"
+            echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          }
+          grade "lint    " "$R_LINT"
+          grade "test    " "$R_TEST"
+          grade "validate" "$R_VALIDATE"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          [ "$fail" = "0" ] || { echo "::error::CI gate failed"; exit 1; }
+          echo "All checks passed"
