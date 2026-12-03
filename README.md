@@ -7,7 +7,7 @@ Display real-time stock prices on your Stream Deck. Track multiple stocks with l
 
 ## Features
 
-- 📈 **Real-time stock prices** - Updates every 15 seconds
+- 📈 **Real-time stock prices** - Updates every 15 seconds by default (adjustable)
 - 🎨 **Visual indicators** - Green for gains, red for losses
 - 🌙 **After-hours pricing** - Shows pre-market and post-market prices with "AH" indicator
 - 🔌 **Multiple APIs** - Yahoo Finance (free), Alpha Vantage, Finnhub
@@ -62,6 +62,10 @@ Choose your preferred data source:
 - **Alpha Vantage** (requires free API key)
 - **Finnhub** (requires free API key)
 
+### Update Frequency
+
+Set how many seconds to wait between price updates (default 15). Each button makes its own requests, so updating too often may hit your data source's rate limit.
+
 ### Stock Symbols
 
 Enter any valid ticker symbol:
@@ -69,6 +73,10 @@ Enter any valid ticker symbol:
 - `TSLA` - Tesla Inc.
 - `MSFT` - Microsoft Corporation
 - `GOOGL` - Alphabet Inc.
+
+### Nickname
+
+Optionally enter a nickname to show above the stock symbol. Check **Replace ticker** to show it instead of the symbol.
 
 ## Troubleshooting
 

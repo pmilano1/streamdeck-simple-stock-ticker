@@ -28,12 +28,13 @@ console.error = function(...args) {
 // Configuration
 const DEFAULT_SYMBOL = 'AAPL';
 const DEFAULT_DATA_SOURCE = 'yahoo';
-const UPDATE_INTERVAL = 15000; // 15 seconds
+const DEFAULT_UPDATE_FREQUENCY = 15; // seconds
+const MAX_UPDATE_FREQUENCY = 86400; // 1 day
 
 // Plugin state
 let websocket = null;
 let pluginUUID = null;
-let contexts = {}; // Store context data: { symbol, dataSource, apiKey, lastPrice, lastChange }
+let contexts = {}; // Store context data: { symbol, dataSource, apiKey, nickname, replaceTicker, lastPrice, lastChange }
 let updateIntervals = {};
 
 // Connect to Stream Deck
@@ -79,6 +80,23 @@ function connectElgatoStreamDeckSocket(inPort, inPluginUUID, inRegisterEvent, in
     });
 }
 
+// Seconds between updates, falling back to the default if missing or invalid
+function parseUpdateFrequency(value) {
+    const seconds = Number(value);
+    if (!(seconds >= 1)) {
+        return DEFAULT_UPDATE_FREQUENCY;
+    }
+    return Math.min(seconds, MAX_UPDATE_FREQUENCY);
+}
+
+// Start (or restart) the update timer for a button
+function scheduleUpdates(context, updateFrequency) {
+    clearInterval(updateIntervals[context]);
+    updateIntervals[context] = setInterval(function() {
+        fetchStockPrice(context);
+    }, parseUpdateFrequency(updateFrequency) * 1000);
+}
+
 // Button appears on Stream Deck
 function onWillAppear(context, payload) {
     console.log('[Stock Ticker] Button appeared:', context);
@@ -88,12 +106,16 @@ function onWillAppear(context, payload) {
     const symbol = settings.symbol || DEFAULT_SYMBOL;
     const dataSource = settings.dataSource || DEFAULT_DATA_SOURCE;
     const apiKey = settings.apiKey || '';
+    const nickname = settings.nickname || '';
+    const replaceTicker = settings.replaceTicker === true;
 
     // Store context with settings
     contexts[context] = {
         symbol: symbol,
         dataSource: dataSource,
         apiKey: apiKey,
+        nickname: nickname,
+        replaceTicker: replaceTicker,
         lastPrice: null,
         lastChange: null
     };
@@ -104,11 +126,7 @@ function onWillAppear(context, payload) {
     fetchStockPrice(context);
 
     // Set up interval to update
-    if (!updateIntervals[context]) {
-        updateIntervals[context] = setInterval(function() {
-            fetchStockPrice(context);
-        }, UPDATE_INTERVAL);
-    }
+    scheduleUpdates(context, settings.updateFrequency);
 }
 
 // Settings changed
@@ -119,12 +137,16 @@ function onDidReceiveSettings(context, payload) {
     const symbol = settings.symbol || DEFAULT_SYMBOL;
     const dataSource = settings.dataSource || DEFAULT_DATA_SOURCE;
     const apiKey = settings.apiKey || '';
+    const nickname = settings.nickname || '';
+    const replaceTicker = settings.replaceTicker === true;
 
     // Update context with new settings
     if (contexts[context]) {
         contexts[context].symbol = symbol;
         contexts[context].dataSource = dataSource;
         contexts[context].apiKey = apiKey;
+        contexts[context].nickname = nickname;
+        contexts[context].replaceTicker = replaceTicker;
         contexts[context].lastPrice = null;
         contexts[context].lastChange = null;
 
@@ -132,6 +154,9 @@ function onDidReceiveSettings(context, payload) {
 
         // Fetch new stock price immediately
         fetchStockPrice(context);
+
+        // Apply the new update frequency
+        scheduleUpdates(context, settings.updateFrequency);
     }
 }
 
@@ -402,6 +427,14 @@ function fetchFromFinnhub(context, symbol, apiKey) {
     });
 }
 
+// Text shown above the price: the symbol, the nickname, or the nickname above the symbol
+function formatLabel(symbol, nickname, replaceTicker) {
+    if (!nickname) {
+        return symbol;
+    }
+    return replaceTicker ? nickname : nickname + '\n' + symbol;
+}
+
 // Update button display
 function updateButton(context, price, change, changePercent, isAfterHours) {
     if (!websocket || websocket.readyState !== WebSocket.OPEN) {
@@ -415,7 +448,7 @@ function updateButton(context, price, change, changePercent, isAfterHours) {
         return;
     }
 
-    const symbol = contextData.symbol;
+    const label = formatLabel(contextData.symbol, contextData.nickname, contextData.replaceTicker);
     let title = '';
     let state = 0; // 0 = green (up), 1 = red (down)
 
@@ -427,9 +460,9 @@ function updateButton(context, price, change, changePercent, isAfterHours) {
 
         // Add indicator for after-hours trading
         if (isAfterHours) {
-            title = symbol + '\n' + priceStr + '\n' + percentStr + ' AH';
+            title = label + '\n' + priceStr + '\n' + percentStr + ' AH';
         } else {
-            title = symbol + '\n' + priceStr + '\n' + percentStr;
+            title = label + '\n' + priceStr + '\n' + percentStr;
         }
 
         state = change >= 0 ? 0 : 1;

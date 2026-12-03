@@ -19,6 +19,24 @@ function formatPercent(changePercent) {
     return (changePercent >= 0 ? '+' : '') + changePercent.toFixed(2) + '%';
 }
 
+function formatLabel(symbol, nickname, replaceTicker) {
+    if (!nickname) {
+        return symbol;
+    }
+    return replaceTicker ? nickname : nickname + '\n' + symbol;
+}
+
+const DEFAULT_UPDATE_FREQUENCY = 15;
+const MAX_UPDATE_FREQUENCY = 86400;
+
+function parseUpdateFrequency(value) {
+    const seconds = Number(value);
+    if (!(seconds >= 1)) {
+        return DEFAULT_UPDATE_FREQUENCY;
+    }
+    return Math.min(seconds, MAX_UPDATE_FREQUENCY);
+}
+
 function formatTitle(symbol, price, changePercent, isAfterHours) {
     if (price === null) {
         return 'ERROR';
@@ -122,6 +140,38 @@ describe('Stock Ticker Plugin - Unit Tests', function() {
         });
     });
     
+    describe('formatLabel', function() {
+        it('should show the symbol when there is no nickname', function() {
+            assert.strictEqual(formatLabel('AAPL', '', false), 'AAPL');
+            assert.strictEqual(formatLabel('AAPL', '', true), 'AAPL');
+        });
+
+        it('should show the nickname above the symbol', function() {
+            assert.strictEqual(formatLabel('AAPL', 'Apple', false), 'Apple\nAAPL');
+        });
+
+        it('should replace the symbol with the nickname', function() {
+            assert.strictEqual(formatLabel('AAPL', 'Apple', true), 'Apple');
+        });
+    });
+
+    describe('parseUpdateFrequency', function() {
+        it('should use the configured number of seconds', function() {
+            assert.strictEqual(parseUpdateFrequency(5), 5);
+            assert.strictEqual(parseUpdateFrequency('30'), 30);
+        });
+
+        it('should default to 15 seconds when missing or invalid', function() {
+            for (const value of [undefined, null, '', 'abc', 0, -5]) {
+                assert.strictEqual(parseUpdateFrequency(value), 15);
+            }
+        });
+
+        it('should cap at one day', function() {
+            assert.strictEqual(parseUpdateFrequency(1e9), 86400);
+        });
+    });
+
     describe('formatTitle', function() {
         it('should format regular market hours title', function() {
             const title = formatTitle('AAPL', 150.50, 3.79, false);
@@ -284,6 +334,7 @@ module.exports = {
     formatPrice,
     formatChange,
     formatPercent,
+    formatLabel,
     formatTitle,
     determineState,
     parseYahooFinanceResponse

@@ -18,7 +18,8 @@
             margin-bottom: 5px;
             font-size: 12px;
         }
-        input[type="text"] {
+        input[type="text"],
+        input[type="number"] {
             width: 100%;
             padding: 5px;
             box-sizing: border-box;
@@ -27,7 +28,8 @@
             color: #d8d8d8;
             font-size: 12px;
         }
-        input[type="text"]:focus {
+        input[type="text"]:focus,
+        input[type="number"]:focus {
             outline: none;
             border-color: #0e6fc5;
         }
@@ -44,6 +46,15 @@
             outline: none;
             border-color: #0e6fc5;
         }
+        .checkbox-label {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin: 8px 0 0;
+        }
+        .checkbox-label input {
+            margin: 0;
+        }
         .info {
             font-size: 11px;
             color: #999;
@@ -59,6 +70,16 @@
     </div>
 
     <div class="sdpi-item">
+        <label for="nickname">Nickname</label>
+        <input type="text" id="nickname" placeholder="Optional, e.g., Apple">
+        <label class="checkbox-label">
+            <input type="checkbox" id="replaceTicker">
+            Replace ticker
+        </label>
+        <div class="info">Shown above the stock symbol, or instead of it if checked</div>
+    </div>
+
+    <div class="sdpi-item">
         <label for="dataSource">Data Source</label>
         <select id="dataSource">
             <option value="yahoo">Yahoo Finance (Free, no after-hours)</option>
@@ -66,6 +87,12 @@
             <option value="finnhub">Finnhub (Free API key, has after-hours)</option>
         </select>
         <div class="info">For after-hours prices, use Alpha Vantage or Finnhub</div>
+    </div>
+
+    <div class="sdpi-item">
+        <label for="updateFrequency">Update Frequency</label>
+        <input type="number" id="updateFrequency" min="1" max="86400" value="15">
+        <div class="info">Seconds between updates. Updating too often may hit the data source's rate limit</div>
     </div>
 
     <div class="sdpi-item" id="apiKeySection" style="display: none;">
@@ -109,12 +136,19 @@
                         document.getElementById('symbol').value = settings.symbol;
                     }
 
+                    // Load nickname from settings
+                    document.getElementById('nickname').value = settings.nickname || '';
+                    document.getElementById('replaceTicker').checked = settings.replaceTicker === true;
+
                     // Load data source from settings
                     if (settings.dataSource) {
                         document.getElementById('dataSource').value = settings.dataSource;
                     } else {
                         document.getElementById('dataSource').value = 'yahoo';
                     }
+
+                    // Load update frequency from settings
+                    document.getElementById('updateFrequency').value = settings.updateFrequency || 15;
 
                     // Load API key from settings
                     if (settings.apiKey) {
@@ -153,6 +187,14 @@
             const symbol = document.getElementById('symbol').value.trim().toUpperCase();
             const dataSource = document.getElementById('dataSource').value;
             const apiKey = document.getElementById('apiKey').value.trim();
+            const nickname = document.getElementById('nickname').value.trim();
+            const replaceTicker = document.getElementById('replaceTicker').checked;
+            const updateFrequencyInput = document.getElementById('updateFrequency');
+
+            // Reset to the default if empty or out of range
+            if (!updateFrequencyInput.value || !updateFrequencyInput.checkValidity()) {
+                updateFrequencyInput.value = 15;
+            }
 
             if (websocket && websocket.readyState === 1) {
                 const json = {
@@ -161,7 +203,10 @@
                     payload: {
                         symbol: symbol,
                         dataSource: dataSource,
-                        apiKey: apiKey
+                        apiKey: apiKey,
+                        nickname: nickname,
+                        replaceTicker: replaceTicker,
+                        updateFrequency: Number(updateFrequencyInput.value)
                     }
                 };
                 websocket.send(JSON.stringify(json));
@@ -175,11 +220,15 @@
             this.value = this.value.toUpperCase();
         });
 
+        document.getElementById('nickname').addEventListener('change', saveSettings);
+        document.getElementById('replaceTicker').addEventListener('change', saveSettings);
+
         document.getElementById('dataSource').addEventListener('change', function() {
             toggleApiKeyField();
             saveSettings();
         });
 
+        document.getElementById('updateFrequency').addEventListener('change', saveSettings);
         document.getElementById('apiKey').addEventListener('change', saveSettings);
     </script>
 </body>
